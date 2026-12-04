@@ -75,7 +75,7 @@ While there is an existing [fireboard2mqtt integration](https://github.com/gordl
 
 ### Settings
 
-After setup, click **Configure** on the FireBoard integration. A menu opens with three pages:
+After setup, click **Configure** on the FireBoard integration. A menu opens with General, Notifications and Send test notification:
 
 **General**
 
@@ -89,7 +89,7 @@ After setup, click **Configure** on the FireBoard integration. A menu opens with
 
 | Notification | Default | When |
 |---|---|---|
-| Probe alerts | On | A probe reaches its target, or drops below its minimum |
+| Probe alerts | On | A probe exceeds its maximum alert or falls below its minimum alert, as configured in FireBoard |
 | Live cook status (Live Activity) | Off | An iOS Live Activity (Lock Screen and Dynamic Island) or Android 16 Live Update with all probe temperatures and Drive status, updated silently every poll; ends when the FireBoard turns off |
 | Drive lid opened | On | The Drive pauses its fan because the lid is open |
 | Device went offline | On | FireBoard Cloud stops hearing from the device (power/WiFi lost) |
@@ -99,7 +99,7 @@ Live Activities require Home Assistant 2026.7 or later, iOS 17.2 or later, and *
 
 Alerts fire once when a value crosses its limit. They re-arm after the value moves back by 1°, and are not re-sent after a restart. On iOS, alerts are *time-sensitive* (they break through Focus) and live updates are silent. On Android, they use the notification channels "FireBoard alerts" and "FireBoard live", which you can customise in Android settings.
 
-**Probe alerts**: a **target** and a **minimum** temperature for each probe. Leave a probe empty to use the alerts configured in the FireBoard app instead.
+**Probe alerts** are the alerts stored in FireBoard. They are shown and edited on each FireBoard device in Home Assistant: every probe has a **Maximum Alert** and a **Minimum Alert** entity (Configuration section of the device page). Changes are saved to FireBoard Cloud, so the FireBoard app shows the same values, and alerts set in the app appear in Home Assistant. Set an alert to `0` to remove it. The entities remain editable while the device is switched off. Whether FireBoard itself also notifies (app, email, SMS) is configured in the FireBoard app and shown as attributes.
 
 **Send test notification**: sends a test alert to every chosen target and shows which ones received it. The same test is available as the **Send Test Notification** button on each FireBoard device page, so you can add it to a dashboard. It works even while the FireBoard is off.
 

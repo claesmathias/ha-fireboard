@@ -19,7 +19,6 @@ from custom_components.fireboard.const import (
     CONF_NOTIFY_PROBE_ALERTS,
     CONF_NOTIFY_TARGETS,
     CONF_POLLING_INTERVAL,
-    CONF_PROBE_ALERTS,
     DOMAIN,
 )
 
@@ -39,7 +38,6 @@ async def test_options_opens_menu():
     assert result["menu_options"] == [
         "general",
         "notifications",
-        "probe_alerts",
         "test_notification",
     ]
 
@@ -119,64 +117,6 @@ async def test_notifications_hint_when_no_phone():
     flow.hass = _hass_with_notify([])
     result = await flow.async_step_notifications()
     assert "Companion app" in result["description_placeholders"]["phone_hint"]
-
-
-async def test_probe_alerts_page(mock_coordinator_data):
-    """One target and one minimum field per probe; empty fields aren't stored."""
-    entry = ConfigEntry(
-        domain=DOMAIN,
-        entry_id="e1",
-        options={CONF_PROBE_ALERTS: {"test-device-uuid-123:1": {"max": 63}}},
-    )
-    flow = _options_flow(entry)
-    flow.hass = MagicMock()
-    coordinator = MagicMock()
-    coordinator.data = mock_coordinator_data
-    flow.hass.data = {DOMAIN: {"e1": coordinator}}
-
-    result = await flow.async_step_probe_alerts()
-    assert result["type"] == FlowResultType.FORM
-    assert list(flow._probe_fields) == [
-        "Probe 1 – target",
-        "Probe 1 – minimum",
-        "Probe 2 – target",
-        "Probe 2 – minimum",
-        "Probe 3 – target",
-        "Probe 3 – minimum",
-    ]
-
-    result = await flow.async_step_probe_alerts(
-        {"Probe 1 – target": 65, "Probe 3 – minimum": 100.0, "Probe 2 – target": ""}
-    )
-    assert result["data"][CONF_PROBE_ALERTS] == {
-        "test-device-uuid-123:1": {"max": 65.0},
-        "test-device-uuid-123:3": {"min": 100.0},
-    }
-
-
-async def test_probe_alerts_labels_include_device_when_several(mock_coordinator_data):
-    """With two devices, fields are prefixed with the device name."""
-    second = {
-        "device_info": {"title": "Smoker", "channels": [{"channel": 1}]},
-    }
-    mock_coordinator_data["other"] = second
-    entry = ConfigEntry(domain=DOMAIN, entry_id="e1")
-    flow = _options_flow(entry)
-    flow.hass = MagicMock()
-    flow.hass.data = {DOMAIN: {"e1": MagicMock(data=mock_coordinator_data)}}
-    await flow.async_step_probe_alerts()
-    assert "Smoker · Probe 1 – target" in flow._probe_fields
-    assert "Test FireBoard · Probe 1 – target" in flow._probe_fields
-
-
-async def test_probe_alerts_aborts_without_devices():
-    """Nothing to configure before devices are loaded."""
-    flow = _options_flow(ConfigEntry(domain=DOMAIN, entry_id="e1"))
-    flow.hass = MagicMock()
-    flow.hass.data = {}
-    result = await flow.async_step_probe_alerts()
-    assert result["type"] == FlowResultType.ABORT
-    assert result["reason"] == "no_probes"
 
 
 def test_get_option_precedence():
@@ -333,23 +273,19 @@ async def test_test_notification_without_targets():
     assert result["reason"] == "no_targets"
 
 
-async def test_probe_alerts_reject_out_of_range(mock_coordinator_data):
-    """Negative or >1000 temperatures are refused, like in the FireBoard app."""
-    entry = ConfigEntry(domain=DOMAIN, entry_id="e1")
-    flow = _options_flow(entry)
-    flow.hass = MagicMock()
-    flow.hass.data = {DOMAIN: {"e1": MagicMock(data=mock_coordinator_data)}}
-    await flow.async_step_probe_alerts()
-
-    result = await flow.async_step_probe_alerts(
-        {"Probe 1 – minimum": -5, "Probe 2 – target": 1200, "Probe 3 – target": 70}
+async def test_saving_drops_obsolete_probe_alert_overrides():
+    """Per-probe alerts stored in options by v0.4-v0.5 are dropped on save."""
+    entry = ConfigEntry(
+        domain=DOMAIN,
+        options={"probe_alerts": {"x:1": {"max": 63}}, CONF_NOTIFY_LIVE: True},
     )
-    assert result["type"] == FlowResultType.FORM
-    assert result["errors"] == {
-        "Probe 1 – minimum": "temperature_out_of_range",
-        "Probe 2 – target": "temperature_out_of_range",
-    }
-
-    result = await flow.async_step_probe_alerts({"Probe 1 – minimum": 0})
-    assert result["type"] == FlowResultType.CREATE_ENTRY
-    assert result["data"][CONF_PROBE_ALERTS] == {"test-device-uuid-123:1": {"min": 0.0}}
+    flow = _options_flow(entry)
+    result = await flow.async_step_general(
+        {
+            CONF_POLLING_INTERVAL: 60,
+            CONF_BATTERY_LOW_THRESHOLD: 20,
+            CONF_DRIVE_CONTROLS: True,
+        }
+    )
+    assert "probe_alerts" not in result["data"]
+    assert result["data"][CONF_NOTIFY_LIVE] is True

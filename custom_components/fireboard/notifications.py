@@ -13,6 +13,7 @@ that's already done.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -20,6 +21,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 
+from .alerts import alert_thresholds
 from .const import (
     CONF_BATTERY_LOW_THRESHOLD,
     CONF_NOTIFY_BATTERY,
@@ -28,7 +30,6 @@ from .const import (
     CONF_NOTIFY_OFFLINE,
     CONF_NOTIFY_PROBE_ALERTS,
     CONF_NOTIFY_TARGETS,
-    CONF_PROBE_ALERTS,
     DEFAULT_BATTERY_LOW_THRESHOLD,
     NOTIFY_TARGET_PERSISTENT,
 )
@@ -64,38 +65,6 @@ LIVE_DATA = {
 # iOS ends a Live Activity after at most 8 hours; restart it a little
 # before that so long cooks (brisket, pork shoulder) stay visible.
 LIVE_ACTIVITY_MAX_AGE = timedelta(hours=7, minutes=45)
-
-
-def probe_key(device_uuid: str, channel: int) -> str:
-    """Return the options key used to store one probe's alert settings."""
-    return f"{device_uuid}:{channel}"
-
-
-def app_alert_thresholds(channel_config: dict[str, Any]) -> tuple[Any, Any]:
-    """Return (min, max) from the alerts configured in the FireBoard app."""
-    low = high = None
-    for alert in channel_config.get("alerts") or []:
-        if not isinstance(alert, dict):
-            continue
-        if low is None and alert.get("temp_min") is not None:
-            low = alert["temp_min"]
-        if high is None and alert.get("temp_max") is not None:
-            high = alert["temp_max"]
-    return low, high
-
-
-def probe_thresholds(
-    overrides: dict[str, Any], device_uuid: str, channel_config: dict[str, Any]
-) -> tuple[float | None, float | None]:
-    """Return a probe's (minimum, target): set in HA, else from the app."""
-    key = probe_key(device_uuid, channel_config.get("channel"))
-    if key in overrides:
-        return (
-            _to_float(overrides[key].get("min")),
-            _to_float(overrides[key].get("max")),
-        )
-    app_low, app_high = app_alert_thresholds(channel_config)
-    return _to_float(app_low), _to_float(app_high)
 
 
 def _to_float(value: Any) -> float | None:
@@ -196,7 +165,6 @@ class FireBoardNotifier:
         state: _DeviceState,
         title: str,
     ) -> None:
-        overrides = self._options.get(CONF_PROBE_ALERTS) or {}
         readings = {
             ch.get("channel"): ch
             for ch in data.get("temperatures", {}).get("channels", [])
@@ -210,7 +178,8 @@ class FireBoardNotifier:
             if temp is None:
                 continue
 
-            low, high = probe_thresholds(overrides, device_uuid, channel_config)
+            # The alerts configured in FireBoard (app or Home Assistant).
+            low, high = alert_thresholds(channel_config)
 
             unit = "°C" if reading.get("degreetype") == 1 else "°F"
             label = channel_config.get("channel_label") or f"Probe {channel}"
@@ -312,9 +281,9 @@ class FireBoardNotifier:
             return
         session = data.get("session") or {}
         active = bool(session) and session.get("end_time") is None
-        live_title = (session.get("title") if active else None) or title
+        name = (session.get("title") if active else None) or title
         await self._send(
-            live_title,
+            live_title(name),
             message,
             tag=tag,
             live=True,
@@ -396,38 +365,56 @@ class FireBoardNotifier:
 
 
 def live_message(data: dict[str, Any]) -> str | None:
-    """Build the one-line live cook summary, or None if nothing is reading."""
+    """Build the short live cook summary, or None if nothing is reading.
+
+    Kept compact to fit a Live Activity: degrees without the unit letter
+    (the account uses one unit throughout), e.g.
+    "Meat 1 63°, Meat 2 58°, Grill 110°, Drive 110°/35%".
+    """
     readings = {
         ch.get("channel"): ch for ch in data.get("temperatures", {}).get("channels", [])
     }
     parts: list[str] = []
-    unit = "°F"
     for channel_config in data.get("device_info", {}).get("channels", []):
         channel = channel_config.get("channel")
         reading = readings.get(channel) or {}
         temp = _to_float(reading.get("current_temp"))
         if temp is None:
             continue
-        unit = "°C" if reading.get("degreetype") == 1 else "°F"
         label = channel_config.get("channel_label") or f"Probe {channel}"
-        parts.append(f"{label} {_fmt(temp, unit)}")
+        parts.append(f"{label} {_fmt(temp, '°')}")
 
     if not parts:
         return None
 
     drivelog = data.get("device_info", {}).get("last_drivelog") or {}
     mode = drive_mode(drivelog)
+    fan = _to_float(drivelog.get("driveper"))
     if mode == "Auto":
-        fan = _to_float(drivelog.get("driveper"))
+        setpoint = _fmt(_to_float(drivelog.get("setpoint")), "°")
         parts.append(
-            f"Drive target {_fmt(_to_float(drivelog.get('setpoint')), unit)}"
-            + (f" (fan {fan * 100:.0f}%)" if fan is not None else "")
+            f"Drive {setpoint}" + (f"/{fan * 100:.0f}%" if fan is not None else "")
         )
     elif mode == "Manual":
-        fan = _to_float(drivelog.get("driveper")) or 0
-        parts.append(f"Drive fan {fan * 100:.0f}%")
+        parts.append(f"Drive {(fan or 0) * 100:.0f}%")
 
     return ", ".join(parts)
+
+
+# FireBoard names automatic sessions like "Chicken Drumsticks- Sun Aug 9
+# Session"; the date part makes Live Activity titles too long.
+_AUTO_SESSION_SUFFIX = re.compile(
+    r"\s*-?\s*(Mon|Tue|Wed|Thu|Fri|Sat|Sun) [A-Z][a-z]{2} \d{1,2} Session$"
+)
+LIVE_TITLE_MAX_LENGTH = 28
+
+
+def live_title(name: str) -> str:
+    """Shorten a session or device name for a Live Activity title."""
+    short = _AUTO_SESSION_SUFFIX.sub("", name).strip() or name.strip()
+    if len(short) > LIVE_TITLE_MAX_LENGTH:
+        short = short[: LIVE_TITLE_MAX_LENGTH - 1].rstrip() + "…"
+    return short
 
 
 def live_activity_fields(data: dict[str, Any]) -> dict[str, Any]:
@@ -451,10 +438,9 @@ def live_activity_fields(data: dict[str, Any]) -> dict[str, Any]:
         temp = _to_float(reading.get("current_temp"))
         if temp is None:
             continue
-        unit = "°C" if reading.get("degreetype") == 1 else "°F"
         label = (channel_config.get("channel_label") or "").lower()
         if compact is None or any(w in label for w in ("grill", "pit", "ambient")):
-            compact = _fmt(temp, unit)
+            compact = _fmt(temp, "°")
     if compact:
         fields["critical_text"] = compact
     return fields

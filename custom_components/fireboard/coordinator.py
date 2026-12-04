@@ -15,6 +15,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
+from .alerts import build_channel_payload, with_alert_value
 from .api_client import (
     FireBoardApiClient,
     FireBoardApiClientAuthenticationError,
@@ -503,6 +504,44 @@ class FireBoardDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         drivelog.update(drivelog_updates)
         drivelog["created"] = datetime.now(timezone.utc).isoformat()
         device_info["last_drivelog"] = drivelog
+        self.async_set_updated_data(self.data)
+
+    async def async_set_probe_alert(
+        self, device_uuid: str, channel_number: int, bound: str, value: float | None
+    ) -> None:
+        """Set or clear a probe's alert in FireBoard Cloud.
+
+        The change is reflected locally right away; the next poll of
+        devices.json brings back FireBoard's stored version (with the
+        alert's real id).
+
+        Raises:
+            HomeAssistantError: If FireBoard rejects the change.
+
+        """
+        device_info = (self.data or {}).get(device_uuid, {}).get("device_info", {})
+        channel = next(
+            (
+                ch
+                for ch in device_info.get("channels", [])
+                if ch.get("channel") == channel_number
+            ),
+            None,
+        )
+        if channel is None:
+            raise HomeAssistantError(f"Probe {channel_number} not found")
+
+        alerts = with_alert_value(channel, bound, value)
+        try:
+            await self.client.update_channel(
+                device_uuid, build_channel_payload(device_uuid, channel, alerts)
+            )
+        except FireBoardApiClientError as err:
+            raise HomeAssistantError(
+                f"FireBoard did not accept the alert change: {err}"
+            ) from err
+
+        channel["alerts"] = alerts
         self.async_set_updated_data(self.data)
 
     async def async_shutdown(self) -> None:

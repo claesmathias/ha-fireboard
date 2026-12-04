@@ -30,7 +30,6 @@ from .const import (
     CONF_NOTIFY_PROBE_ALERTS,
     CONF_NOTIFY_TARGETS,
     CONF_POLLING_INTERVAL,
-    CONF_PROBE_ALERTS,
     DEFAULT_BATTERY_LOW_THRESHOLD,
     DEFAULT_DRIVE_CONTROLS,
     DEFAULT_POLLING_INTERVAL,
@@ -38,10 +37,8 @@ from .const import (
     MAX_POLLING_INTERVAL,
     MIN_POLLING_INTERVAL,
     NOTIFY_TARGET_PERSISTENT,
-    TEMPERATURE_MAX,
-    TEMPERATURE_MIN,
 )
-from .notifications import FireBoardNotifier, probe_key
+from .notifications import FireBoardNotifier
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -219,6 +216,9 @@ class FireBoardOptionsFlow(config_entries.OptionsFlow):
     def _save(self, updates: dict[str, Any]) -> FlowResult:
         """Merge one page's values into the options, keeping the others."""
         options = dict(self.config_entry.options or {})
+        # Per-probe alerts used to be stored here (v0.4-v0.5); they now live
+        # in FireBoard itself, so drop the obsolete setting.
+        options.pop("probe_alerts", None)
         return self.async_create_entry(data={**options, **updates})
 
     async def async_step_init(
@@ -230,7 +230,6 @@ class FireBoardOptionsFlow(config_entries.OptionsFlow):
             menu_options=[
                 "general",
                 "notifications",
-                "probe_alerts",
                 "test_notification",
             ],
         )
@@ -368,73 +367,6 @@ class FireBoardOptionsFlow(config_entries.OptionsFlow):
         return self.async_abort(
             reason="test_sent",
             description_placeholders={"delivered": _names(delivered)},
-        )
-
-    async def async_step_probe_alerts(
-        self, user_input: dict[str, Any] | None = None
-    ) -> FlowResult:
-        """Per-probe target and minimum temperatures."""
-        errors: dict[str, str] = {}
-        if user_input is not None:
-            alerts: dict[str, dict[str, float]] = {}
-            for field_name, (key, bound) in self._probe_fields.items():
-                value = user_input.get(field_name)
-                if value in (None, ""):
-                    continue
-                if not TEMPERATURE_MIN <= float(value) <= TEMPERATURE_MAX:
-                    errors[field_name] = "temperature_out_of_range"
-                    continue
-                alerts.setdefault(key, {})[bound] = float(value)
-            if not errors:
-                return self._save({CONF_PROBE_ALERTS: alerts})
-
-        coordinator = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
-        devices = (getattr(coordinator, "data", None) or {}) if coordinator else {}
-        if not devices:
-            return self.async_abort(reason="no_probes")
-
-        stored = (self.config_entry.options or {}).get(CONF_PROBE_ALERTS) or {}
-        multiple_devices = len(devices) > 1
-        fields: dict[Any, Any] = {}
-        self._probe_fields = {}
-
-        for device_uuid, data in devices.items():
-            device_info = data.get("device_info", {})
-            unit = "°C" if device_info.get("degreetype") == 1 else "°F"
-            temp_selector = selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=TEMPERATURE_MIN,
-                    max=TEMPERATURE_MAX,
-                    step=1,
-                    unit_of_measurement=unit,
-                    mode=selector.NumberSelectorMode.BOX,
-                )
-            )
-            for channel in device_info.get("channels", []):
-                number = channel.get("channel")
-                if number is None:
-                    continue
-                label = channel.get("channel_label") or f"Probe {number}"
-                if multiple_devices:
-                    label = f"{device_info.get('title', 'FireBoard')} · {label}"
-                key = probe_key(device_uuid, number)
-                for bound, suffix in (("max", "target"), ("min", "minimum")):
-                    field_name = f"{label} – {suffix}"
-                    self._probe_fields[field_name] = (key, bound)
-                    current = (
-                        user_input.get(field_name)
-                        if user_input is not None
-                        else stored.get(key, {}).get(bound)
-                    )
-                    fields[
-                        vol.Optional(
-                            field_name,
-                            description={"suggested_value": current},
-                        )
-                    ] = temp_selector
-
-        return self.async_show_form(
-            step_id="probe_alerts", data_schema=vol.Schema(fields), errors=errors
         )
 
 

@@ -46,7 +46,6 @@
         "menu_options": {
           "general": "General",
           "notifications": "Notifications",
-          "probe_alerts": "Probe alerts",
           "test_notification": "Send test notification"
         }
       },
@@ -77,26 +76,18 @@
         },
         "data_description": {
           "notify_targets": "Mobile devices running the Home Assistant Companion app, and/or Home Assistant persistent notifications.",
-          "notify_probe_alerts": "Sent when a probe reaches its target temperature or falls below its minimum temperature. Thresholds are configured under Probe alerts or in the FireBoard app.",
+          "notify_probe_alerts": "Sent when a probe exceeds its maximum alert or falls below its minimum alert. The alerts are those configured in FireBoard; they can be changed in the FireBoard app or on each FireBoard device in Home Assistant (Maximum Alert and Minimum Alert per probe).",
           "notify_live": "Shows current probe temperatures and Drive status on the iPhone Lock Screen and Dynamic Island (Live Activity), or as an Android 16 Live Update. It is updated silently every poll and ends when the device goes offline. Requires iOS 17.2 or later, with Live Activities allowed for the Home Assistant app in iOS Settings.",
           "notify_lid": "Sent when the FireBoard Drive pauses its fan because an open lid has been detected.",
           "notify_offline": "Sent when FireBoard Cloud no longer receives data from the device.",
           "notify_battery": "Sent when the battery level falls below the threshold configured under General."
         }
-      },
-      "probe_alerts": {
-        "title": "Probe alerts",
-        "description": "Configure a target temperature and a minimum temperature per probe, in the unit of the FireBoard account (0–1000). Leave both fields empty to use the alerts configured in the FireBoard app.\n\nProbe temperature alerts must be enabled under Notifications."
       }
     },
     "abort": {
-      "no_probes": "No FireBoard devices are available yet. Try again shortly.",
       "no_targets": "No notification recipients have been configured. Select recipients under Notifications first.",
       "test_sent": "A test notification has been sent to: {delivered}.\n\nIf it was not received, verify that notifications for the Home Assistant app are permitted on the device.",
       "test_failed": "The test notification could not be delivered to: {failed}.\n\nDelivered to: {delivered}.\n\nVerify the recipients under Notifications. See the Home Assistant log for details."
-    },
-    "error": {
-      "temperature_out_of_range": "Enter a temperature between 0 and 1000."
     }
   },
   "issues": {

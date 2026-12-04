@@ -14,12 +14,10 @@ from custom_components.fireboard.const import (
     CONF_NOTIFY_OFFLINE,
     CONF_NOTIFY_PROBE_ALERTS,
     CONF_NOTIFY_TARGETS,
-    CONF_PROBE_ALERTS,
     DOMAIN,
 )
 from custom_components.fireboard.notifications import (
     FireBoardNotifier,
-    app_alert_thresholds,
     live_message,
 )
 
@@ -32,8 +30,17 @@ def _data(temps=None, online=True, **extra):
         "device_info": {
             "title": "Kamado",
             "channels": [
-                {"channel": 1, "channel_label": "Brisket"},
-                {"channel": 2, "channel_label": "Grill"},
+                # Alerts as configured in FireBoard.
+                {
+                    "channel": 1,
+                    "channel_label": "Brisket",
+                    "alerts": [{"id": 11, "temp_max": 90}],
+                },
+                {
+                    "channel": 2,
+                    "channel_label": "Grill",
+                    "alerts": [{"id": 12, "temp_min": 100}],
+                },
             ],
             "last_battery_reading": extra.pop("battery", None),
             "last_drivelog": extra.pop("drivelog", None),
@@ -63,7 +70,6 @@ def setup():
             CONF_NOTIFY_LID: True,
             CONF_NOTIFY_OFFLINE: True,
             CONF_NOTIFY_BATTERY: True,
-            CONF_PROBE_ALERTS: {f"{UUID}:1": {"max": 90}, f"{UUID}:2": {"min": 100}},
         },
     )
     coordinator = MagicMock()
@@ -124,17 +130,14 @@ async def test_minimum_fires_when_dropping(setup):
     assert _titles(hass) == ["Grill below minimum temperature"]
 
 
-async def test_app_alerts_used_without_override(setup):
-    """Without HA thresholds, the FireBoard app's alerts apply."""
+async def test_probe_without_fireboard_alert_is_silent(setup):
+    """Only probes with an alert configured in FireBoard notify."""
     notifier, coordinator, hass = setup
-    notifier.entry.options[CONF_PROBE_ALERTS] = {}
-    data = _data({1: 50})
-    data[UUID]["device_info"]["channels"][0]["alerts"] = [{"temp_max": 60}]
-    await _run(notifier, coordinator, data)
-    data = _data({1: 61})
-    data[UUID]["device_info"]["channels"][0]["alerts"] = [{"temp_max": 60}]
-    await _run(notifier, coordinator, data)
-    assert _titles(hass) == ["Brisket reached target temperature"]
+    for temps in ({1: 50}, {1: 120}):
+        data = _data(temps)
+        data[UUID]["device_info"]["channels"][0]["alerts"] = []
+        await _run(notifier, coordinator, data)
+    assert _titles(hass) == []
 
 
 async def test_offline_lid_and_battery(setup):
@@ -192,7 +195,7 @@ async def test_live_notification_updates_and_clears(setup):
     await _run(notifier, coordinator, _data({1: 70, 2: 110}, session=session))
     call = hass.services.async_call.call_args_list[-1]
     assert call.args[2]["title"] == "Brisket Sunday"
-    assert call.args[2]["message"] == "Brisket 70°C, Grill 110°C"
+    assert call.args[2]["message"] == "Brisket 70°, Grill 110°"
     assert call.args[2]["data"]["alert_once"] is True
 
     await _run(notifier, coordinator, _data({1: 70, 2: 110}, session=session))
@@ -236,21 +239,10 @@ def test_live_message_with_drive():
         {1: 70},
         drivelog={"modetype": 2, "setpoint": 110, "driveper": 0.35},
     )[UUID]
-    assert live_message(data) == "Brisket 70°C, Drive target 110°C (fan 35%)"
+    assert live_message(data) == "Brisket 70°, Drive 110°/35%"
     data["device_info"]["last_drivelog"] = {"modetype": 1, "driveper": 0.5}
-    assert live_message(data) == "Brisket 70°C, Drive fan 50%"
+    assert live_message(data) == "Brisket 70°, Drive 50%"
     assert live_message(_data()[UUID]) is None
-
-
-def test_app_alert_thresholds():
-    """Read min/max from the app's alert list, skipping junk."""
-    assert app_alert_thresholds(
-        {"alerts": ["x", {"temp_min": 1}, {"temp_max": 9}]}
-    ) == (
-        1,
-        9,
-    )
-    assert app_alert_thresholds({}) == (None, None)
 
 
 async def test_live_status_is_a_live_activity(setup):
@@ -259,14 +251,13 @@ async def test_live_status_is_a_live_activity(setup):
     notifier.entry.options = {
         CONF_NOTIFY_TARGETS: ["mobile_app_phone"],
         CONF_NOTIFY_LIVE: True,
-        CONF_PROBE_ALERTS: {f"{UUID}:1": {"max": 90}},
     }
     await _run(notifier, coordinator, _data({1: 70, 2: 110}))
     data = hass.services.async_call.call_args.args[2]["data"]
     assert data["live_update"] is True
     assert data["tag"] == f"fireboard_live_{UUID}"
     assert data["silent"] is True
-    assert data["critical_text"] == "110°C"  # the probe labelled "Grill"
+    assert data["critical_text"] == "110°"  # the probe labelled "Grill"
     assert "progress" not in data
     assert "progress_max" not in data
 
@@ -297,5 +288,32 @@ def test_live_activity_fields_without_target_or_readings():
     from custom_components.fireboard.notifications import live_activity_fields
 
     data = _data({1: 70})[UUID]
-    assert live_activity_fields(data) == {"critical_text": "70°C"}
+    assert live_activity_fields(data) == {"critical_text": "70°"}
     assert live_activity_fields(_data()[UUID]) == {}
+
+
+def test_live_title_is_shortened():
+    """Drop FireBoard's automatic date suffix and cut long names."""
+    from custom_components.fireboard.notifications import live_title
+
+    assert live_title("Chicken Drumsticks- Sun Aug 9 Session") == "Chicken Drumsticks"
+    assert live_title("Pulled Pork - Fri Jul 31 Session") == "Pulled Pork"
+    assert live_title("Brisket Sunday") == "Brisket Sunday"
+    assert live_title("Sat Dec 5 Session") == "Sat Dec 5 Session"
+    long = live_title("Whole hog for the neighbourhood party in the garden")
+    assert long == "Whole hog for the neighbour…"
+    assert len(long) == 28
+
+
+async def test_live_activity_uses_short_title(setup):
+    """The Live Activity title is the shortened session name."""
+    notifier, coordinator, hass = setup
+    notifier.entry.options = {
+        CONF_NOTIFY_TARGETS: ["mobile_app_phone"],
+        CONF_NOTIFY_LIVE: True,
+    }
+    session = {"title": "Chicken Drumsticks- Sun Aug 9 Session", "end_time": None}
+    await _run(notifier, coordinator, _data({1: 63, 2: 110}, session=session))
+    sent = hass.services.async_call.call_args.args[2]
+    assert sent["title"] == "Chicken Drumsticks"
+    assert sent["message"] == "Brisket 63°, Grill 110°"

@@ -362,6 +362,24 @@ class FireBoardApiClient:
             json={"topic": "device", "payload": payload},
         )
 
+    async def update_channel(self, device_uuid: str, channel: dict[str, Any]) -> None:
+        """Save a probe's configuration, including its alerts, to FireBoard.
+
+        Same call the FireBoard app (v4.5.2) makes when an alert is edited:
+        POST devices/<uuid>/channel.json with the whole channel (see
+        build_channel_payload), id -1 meaning the current configuration.
+
+        Raises:
+            FireBoardApiClientError: If request fails
+
+        """
+        await self._request(
+            "POST",
+            f"devices/{device_uuid}/channel.json",
+            expect_json=False,
+            json=channel,
+        )
+
     async def set_drive_setpoint(self, device_uuid: str, setpoint: float) -> None:
         """Put a FireBoard Drive in Auto mode targeting the given temperature.
 

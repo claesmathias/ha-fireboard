@@ -27,7 +27,6 @@ CONF_NOTIFY_LIVE: Final = "notify_live"
 CONF_NOTIFY_LID: Final = "notify_lid"
 CONF_NOTIFY_OFFLINE: Final = "notify_offline"
 CONF_NOTIFY_BATTERY: Final = "notify_battery"
-CONF_PROBE_ALERTS: Final = "probe_alerts"
 # Pseudo notify target: Home Assistant's own sidebar notifications.
 NOTIFY_TARGET_PERSISTENT: Final = "persistent_notification"
 

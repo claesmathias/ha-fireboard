@@ -41,6 +41,12 @@ def coordinator(hass, drive_data, mock_config_entry_data):
     return coord
 
 
+def _drive_numbers(entities):
+    from custom_components.fireboard.number import FireBoardProbeAlertNumber
+
+    return [e for e in entities if not isinstance(e, FireBoardProbeAlertNumber)]
+
+
 def _drive_buttons(entities):
     from custom_components.fireboard.button import FireBoardDriveOffButton
 
@@ -59,7 +65,7 @@ async def test_number_entities_created_for_drive(hass, coordinator):
     """Setpoint and fan speed controls exist for Drive devices."""
     from custom_components.fireboard import number
 
-    entities = await _setup(hass, number, coordinator)
+    entities = _drive_numbers(await _setup(hass, number, coordinator))
     names = sorted(e.name for e in entities)
     assert names == [
         "Test FireBoard Drive Manual Fan Speed",
@@ -72,7 +78,7 @@ async def test_controls_disabled_by_option(hass, coordinator):
     from custom_components.fireboard import button, number
 
     opts = {CONF_DRIVE_CONTROLS: False}
-    assert await _setup(hass, number, coordinator, opts) == []
+    assert _drive_numbers(await _setup(hass, number, coordinator, opts)) == []
     assert _drive_buttons(await _setup(hass, button, coordinator, opts)) == []
 
 
@@ -81,7 +87,7 @@ async def test_no_controls_without_drive(hass, coordinator):
     from custom_components.fireboard import button, number
 
     coordinator.data[UUID]["device_info"].pop("last_drivelog")
-    assert await _setup(hass, number, coordinator) == []
+    assert _drive_numbers(await _setup(hass, number, coordinator)) == []
     assert _drive_buttons(await _setup(hass, button, coordinator)) == []
 
 
@@ -235,15 +241,15 @@ async def test_drive_entities_added_when_drive_appears_later(hass, coordinator):
     entry = ConfigEntry(domain=DOMAIN)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await number.async_setup_entry(hass, entry, entities.extend)
-    assert entities == []
+    assert _drive_numbers(entities) == []
 
     coordinator.data[UUID]["has_drive"] = True
     coordinator.async_set_updated_data(coordinator.data)
-    assert len(entities) == 2
+    assert len(_drive_numbers(entities)) == 2
 
     # Further updates don't add duplicates.
     coordinator.async_set_updated_data(coordinator.data)
-    assert len(entities) == 2
+    assert len(_drive_numbers(entities)) == 2
 
 
 async def test_test_notification_button(hass, coordinator):
