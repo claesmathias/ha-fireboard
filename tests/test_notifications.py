@@ -345,3 +345,28 @@ async def test_test_notification_has_no_device_link(setup):
     await notifier.async_send_test()
     data = hass.services.async_call.call_args_list[0].args[2]["data"]
     assert "url" not in data and "clickAction" not in data
+
+
+def test_device_page_path_lookups():
+    """Per-entry lookup on new HA, legacy lookup otherwise, None if unknown."""
+    from custom_components.fireboard.notifications import device_page_path
+
+    hass = MagicMock()
+    registry = MagicMock()
+    registry.async_get_device_by_identifier.return_value = MagicMock(id="new")
+    registry.async_get_device.return_value = MagicMock(id="old")
+    from homeassistant.helpers import device_registry as dr
+
+    original = dr.async_get
+    dr.async_get = lambda _hass: registry
+    try:
+        assert device_page_path(hass, UUID, "entry") == "/config/devices/device/new"
+        registry.async_get_device_by_identifier.assert_called_with(
+            (DOMAIN, UUID), "entry"
+        )
+        assert device_page_path(hass, UUID) == "/config/devices/device/old"
+        assert device_page_path(hass, None, "entry") is None
+        registry.async_get_device_by_identifier.side_effect = RuntimeError
+        assert device_page_path(hass, UUID, "entry") is None
+    finally:
+        dr.async_get = original

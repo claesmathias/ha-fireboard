@@ -420,6 +420,10 @@ class MockDeviceRegistry:
                 return MockModule(id=self.devices[ident])
         return None
 
+    def async_get_device_by_identifier(self, identifier, config_entry_id):
+        """Return the device owned by the config entry (HA 2026.12+)."""
+        return self.async_get_device(identifiers={identifier})
+
 
 def async_get_device_registry(hass):
     """Mock device_registry.async_get (one registry per hass)."""

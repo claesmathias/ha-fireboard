@@ -68,18 +68,63 @@ def seconds_since(value: Any, now: datetime | None = None) -> float | None:
     return (now - parsed).total_seconds()
 
 
+# devices.json fields that are normally objects but which FireBoard sends
+# as a bare timestamp string (or other scalar) once the device stops
+# reporting, e.g. "last_templog": "2026-12-05T12:49:06Z" after the battery
+# died.
+_LOG_FIELDS = ("last_templog", "last_drivelog")
+
+
+def _as_log(value: Any) -> dict[str, Any] | None:
+    """Return a log entry as a dict; a bare timestamp becomes {"created": ts}."""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value:
+        return {"created": value}
+    return None
+
+
+def normalize_device(device: dict[str, Any]) -> dict[str, Any]:
+    """Coerce devices.json's log fields into the shapes the code expects."""
+    device = dict(device)
+    for key in _LOG_FIELDS:
+        if key in device:
+            device[key] = _as_log(device[key])
+    if not isinstance(device.get("device_log"), dict):
+        device["device_log"] = None
+    channels = device.get("channels")
+    if isinstance(channels, list):
+        device["channels"] = [
+            (
+                {**channel, "last_templog": _as_log(channel.get("last_templog"))}
+                if "last_templog" in channel
+                else channel
+            )
+            for channel in channels
+            if isinstance(channel, dict)
+        ]
+    else:
+        device["channels"] = []
+    if not isinstance(device.get("latest_temps"), list):
+        device["latest_temps"] = []
+    return device
+
+
 def device_activity_timestamps(device: dict[str, Any]) -> list[Any]:
     """Collect every "last heard from" timestamp devices.json offers."""
     timestamps: list[Any] = []
 
-    device_log = device.get("device_log") or {}
-    timestamps.append(device_log.get("date"))
+    device_log = device.get("device_log")
+    if isinstance(device_log, dict):
+        timestamps.append(device_log.get("date"))
 
-    timestamps.append((device.get("last_templog") or {}).get("created"))
-    timestamps.append((device.get("last_drivelog") or {}).get("created"))
+    for key in _LOG_FIELDS:
+        timestamps.append((_as_log(device.get(key)) or {}).get("created"))
 
     for channel in device.get("channels") or []:
-        timestamps.append((channel.get("last_templog") or {}).get("created"))
+        if isinstance(channel, dict):
+            log = _as_log(channel.get("last_templog")) or {}
+            timestamps.append(log.get("created"))
 
     for reading in device.get("latest_temps") or []:
         if isinstance(reading, dict):
@@ -101,7 +146,7 @@ def is_device_online(device: dict[str, Any], now: datetime | None = None) -> boo
     # while the reading is under 60 seconds old, so its presence alone
     # proves the device is reporting.
     if any(
-        channel.get("current_temp") is not None
+        isinstance(channel, dict) and channel.get("current_temp") is not None
         for channel in device.get("channels") or []
     ):
         return True

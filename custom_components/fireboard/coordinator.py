@@ -25,7 +25,7 @@ from .api_client import (
 )
 from .const import CONF_POLLING_INTERVAL, DEFAULT_POLLING_INTERVAL, DOMAIN
 from .mqtt_client import FireBoardMQTTClient
-from .util import is_device_online
+from .util import is_device_online, normalize_device
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -284,7 +284,11 @@ class FireBoardDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     await self._async_setup()
 
             # Get all devices from REST API
-            devices = await self.client.get_devices()
+            devices = [
+                normalize_device(device)
+                for device in await self.client.get_devices()
+                if isinstance(device, dict)
+            ]
 
             # Sessions change far more slowly than temperatures, so only
             # refetch them periodically to conserve API budget; a failure
@@ -471,7 +475,7 @@ class FireBoardDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.error("Communication error: %s", err)
             raise UpdateFailed(f"Communication error: {err}") from err
         except Exception as err:
-            _LOGGER.error("Unexpected error: %s", err)
+            _LOGGER.exception("Unexpected error: %s", err)
             raise UpdateFailed(f"Unexpected error: {err}") from err
 
     async def async_send_drive_command(

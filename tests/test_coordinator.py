@@ -873,3 +873,30 @@ async def test_async_update_data_reuses_cached_session_detail_across_devices(
         await coordinator._async_update_data()
 
         mock_client.get_session.assert_called_once_with(1)
+
+
+async def test_fetch_survives_dead_battery_payload(hass, mock_config_entry_data):
+    """devices.json with a string last_templog (device died) still updates.
+
+    Regression: 'str' object has no attribute 'get' failed every poll.
+    """
+    from .test_util import DEAD_BATTERY_DEVICE
+
+    coordinator = FireBoardDataUpdateCoordinator(
+        hass, ConfigEntry(domain="fireboard", data=mock_config_entry_data)
+    )
+    coordinator.client = AsyncMock()
+    device = {
+        **DEAD_BATTERY_DEVICE,
+        "last_templog": "2020-01-01T00:00:00Z",
+        "device_log": {"date": "2020-01-01 00:00:00 UTC"},
+    }
+    coordinator.client.get_devices = AsyncMock(return_value=[device, "junk"])
+    coordinator.client.get_sessions = AsyncMock(return_value=[])
+
+    data = await coordinator._async_fetch_data()
+
+    device = data["dev-1"]
+    assert device["online"] is False  # last heard long ago
+    assert device["device_info"]["last_templog"] == {"created": "2020-01-01T00:00:00Z"}
+    assert [c["channel"] for c in device["temperatures"]["channels"]] == [1, 2]

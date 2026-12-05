@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from custom_components.fireboard.util import (
     drive_mode,
     is_device_online,
+    normalize_device,
     parse_timestamp,
     seconds_since,
     wifi_signal_percent,
@@ -129,3 +130,50 @@ def test_drive_mode_stale_drivelog_is_off():
     stale = {"modetype": 2, "setpoint": 140, "created": _ago(3600)}
     assert drive_mode(fresh, NOW) == "Auto"
     assert drive_mode(stale, NOW) == "Off"
+
+
+# devices.json as FireBoard returned it after the device's battery died:
+# last_templog collapses to a bare timestamp string (seen live 2026-12-05).
+DEAD_BATTERY_DEVICE = {
+    "uuid": "dev-1",
+    "title": "Kamado",
+    "last_templog": "2026-12-05T12:49:06Z",
+    "last_drivelog": None,
+    "last_battery_reading": 0.425,
+    "latest_temps": [],
+    "device_log": {"date": "2026-12-05 12:49:07 UTC", "model": "FBX2K"},
+    "channels": [
+        {"channel": 1, "channel_label": "Meat 1", "alerts": []},
+        {"channel": 2, "channel_label": "Meat 2", "last_templog": "2026-12-05"},
+    ],
+}
+
+
+def test_online_check_accepts_string_templog():
+    """A bare timestamp string is used as the last-heard time, not a crash."""
+    after = datetime(2026, 12, 5, 12, 50, tzinfo=timezone.utc)
+    assert is_device_online(DEAD_BATTERY_DEVICE, after) is True
+    later = after + timedelta(hours=1)
+    assert is_device_online(DEAD_BATTERY_DEVICE, later) is False
+
+
+def test_normalize_device_coerces_scalar_logs():
+    """Log fields become dicts (or None); junk entries are dropped."""
+    device = normalize_device(
+        {
+            **DEAD_BATTERY_DEVICE,
+            "last_drivelog": 0,
+            "device_log": "oops",
+            "latest_temps": None,
+            "channels": [*DEAD_BATTERY_DEVICE["channels"], "junk"],
+        }
+    )
+    assert device["last_templog"] == {"created": "2026-12-05T12:49:06Z"}
+    assert device["last_drivelog"] is None
+    assert device["device_log"] is None
+    assert device["latest_temps"] == []
+    assert len(device["channels"]) == 2
+    assert "last_templog" not in device["channels"][0]
+    assert device["channels"][1]["last_templog"] == {"created": "2026-12-05"}
+    assert DEAD_BATTERY_DEVICE["last_templog"] == "2026-12-05T12:49:06Z"  # copy
+    assert normalize_device({"channels": None})["channels"] == []

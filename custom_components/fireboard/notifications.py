@@ -366,7 +366,7 @@ class FireBoardNotifier:
         ``url`` is read by the iOS app and ``clickAction`` by the Android
         app; both take a Home Assistant frontend path.
         """
-        path = device_page_path(self.hass, device_uuid)
+        path = device_page_path(self.hass, device_uuid, self.entry.entry_id)
         return {"url": path, "clickAction": path} if path else {}
 
     async def _clear(self, tag: str) -> None:
@@ -386,14 +386,22 @@ class FireBoardNotifier:
                 _LOGGER.debug("Could not clear FireBoard notification: %s", err)
 
 
-def device_page_path(hass: HomeAssistant, device_uuid: str | None) -> str | None:
+def device_page_path(
+    hass: HomeAssistant, device_uuid: str | None, config_entry_id: str | None = None
+) -> str | None:
     """Return the frontend path of a FireBoard device's page, if registered."""
     if not device_uuid:
         return None
+    identifier = (DOMAIN, device_uuid)
     try:
-        device = dr.async_get(hass).async_get_device(
-            identifiers={(DOMAIN, device_uuid)}
-        )
+        registry = dr.async_get(hass)
+        if config_entry_id and hasattr(registry, "async_get_device_by_identifier"):
+            # Home Assistant 2026.12+: identifiers are unique per entry only.
+            device = registry.async_get_device_by_identifier(
+                identifier, config_entry_id
+            )
+        else:
+            device = registry.async_get_device(identifiers={identifier})
     except Exception:  # pylint: disable=broad-except
         return None
     return f"/config/devices/device/{device.id}" if device else None
