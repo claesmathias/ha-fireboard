@@ -407,6 +407,29 @@ def async_delete_issue(hass, domain, issue_id):
     _issues(hass).pop((domain, issue_id), None)
 
 
+class MockDeviceRegistry:
+    """Mock device registry: maps identifier sets to device ids."""
+
+    def __init__(self):
+        self.devices: dict[tuple, str] = {}
+
+    def async_get_device(self, identifiers=None, connections=None):
+        """Return a device entry for any matching identifier."""
+        for ident in identifiers or ():
+            if ident in self.devices:
+                return MockModule(id=self.devices[ident])
+        return None
+
+
+def async_get_device_registry(hass):
+    """Mock device_registry.async_get (one registry per hass)."""
+    registry = getattr(hass, "_mock_device_registry", None)
+    if not isinstance(registry, MockDeviceRegistry):
+        registry = MockDeviceRegistry()
+        hass._mock_device_registry = registry
+    return registry
+
+
 def async_get_issue_registry(hass):
     """Mock issue_registry.async_get."""
     return MockModule(issues=_issues(hass))
@@ -608,6 +631,7 @@ homeassistant = MockModule(
         ),
         device_registry=MockModule(
             DeviceInfo=DeviceInfo,
+            async_get=async_get_device_registry,
         ),
         entity_platform=MockModule(
             AddEntitiesCallback=Callable,

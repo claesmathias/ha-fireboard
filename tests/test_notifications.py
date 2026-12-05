@@ -317,3 +317,31 @@ async def test_live_activity_uses_short_title(setup):
     sent = hass.services.async_call.call_args.args[2]
     assert sent["title"] == "Chicken Drumsticks"
     assert sent["message"] == "Brisket 63°, Grill 110°"
+
+
+async def test_tapping_opens_device_page(setup):
+    """Live Activity and alerts open the FireBoard device page when tapped."""
+    from homeassistant.helpers import device_registry as dr
+
+    notifier, coordinator, hass = setup
+    dr.async_get(hass).devices[(DOMAIN, UUID)] = "abc123"
+    notifier.entry.options = {
+        CONF_NOTIFY_TARGETS: ["mobile_app_phone"],
+        CONF_NOTIFY_LIVE: True,
+        CONF_NOTIFY_PROBE_ALERTS: True,
+    }
+    await _run(notifier, coordinator, _data({1: 80, 2: 110}))
+    await _run(notifier, coordinator, _data({1: 91, 2: 110}))
+    for call in hass.services.async_call.call_args_list:
+        data = call.args[2]["data"]
+        assert data["url"] == "/config/devices/device/abc123"
+        assert data["clickAction"] == "/config/devices/device/abc123"
+    assert hass.services.async_call.await_count >= 2  # live + target alert
+
+
+async def test_test_notification_has_no_device_link(setup):
+    """The test notification isn't tied to a device, so it has no link."""
+    notifier, coordinator, hass = setup
+    await notifier.async_send_test()
+    data = hass.services.async_call.call_args_list[0].args[2]["data"]
+    assert "url" not in data and "clickAction" not in data

@@ -20,6 +20,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 
 from .alerts import alert_thresholds
 from .const import (
@@ -31,6 +32,7 @@ from .const import (
     CONF_NOTIFY_PROBE_ALERTS,
     CONF_NOTIFY_TARGETS,
     DEFAULT_BATTERY_LOW_THRESHOLD,
+    DOMAIN,
     NOTIFY_TARGET_PERSISTENT,
 )
 from .util import drive_mode
@@ -141,6 +143,7 @@ class FireBoardNotifier:
                     "FireBoard Cloud has not received data from the device for "
                     "several minutes. Check its power supply and WiFi connection.",
                     tag=f"fireboard_{device_uuid}_offline",
+                    device_uuid=device_uuid,
                 )
             if state.online is False and online:
                 await self._clear(f"fireboard_{device_uuid}_offline")
@@ -193,6 +196,7 @@ class FireBoardNotifier:
                             f"{title}: {label} is at {_fmt(temp, unit)} "
                             f"(target {_fmt(high, unit)}).",
                             tag=f"fireboard_{device_uuid}_{channel}_high",
+                            device_uuid=device_uuid,
                         )
                     probe.high_armed = False
                 elif temp <= high - HYSTERESIS or probe.high_armed is None:
@@ -206,6 +210,7 @@ class FireBoardNotifier:
                             f"{title}: {label} is at {_fmt(temp, unit)} "
                             f"(minimum {_fmt(low, unit)}).",
                             tag=f"fireboard_{device_uuid}_{channel}_low",
+                            device_uuid=device_uuid,
                         )
                     probe.low_armed = False
                 elif temp >= low + HYSTERESIS:
@@ -226,6 +231,7 @@ class FireBoardNotifier:
                 f"{title}: the FireBoard Drive has paused the fan because the "
                 "lid is open.",
                 tag=f"fireboard_{device_uuid}_lid",
+                device_uuid=device_uuid,
             )
         if state.lid_paused and not paused:
             await self._clear(f"fireboard_{device_uuid}_lid")
@@ -251,6 +257,7 @@ class FireBoardNotifier:
                 f"{title} battery low",
                 f"Battery level is {percent}%.",
                 tag=f"fireboard_{device_uuid}_battery",
+                device_uuid=device_uuid,
             )
         state.battery_low = low
 
@@ -286,6 +293,7 @@ class FireBoardNotifier:
             live_title(name),
             message,
             tag=tag,
+            device_uuid=device_uuid,
             live=True,
             extra_data=live_activity_fields(data),
         )
@@ -314,11 +322,16 @@ class FireBoardNotifier:
         message: str,
         *,
         tag: str,
+        device_uuid: str | None = None,
         live: bool = False,
         extra_data: dict[str, Any] | None = None,
     ) -> list[str]:
         """Send to every target; return the targets that failed."""
-        extra = {**(LIVE_DATA if live else ALERT_DATA), **(extra_data or {})}
+        extra = {
+            **(LIVE_DATA if live else ALERT_DATA),
+            **self._open_device_data(device_uuid),
+            **(extra_data or {}),
+        }
         failed: list[str] = []
         for target in self.targets:
             try:
@@ -347,6 +360,15 @@ class FireBoardNotifier:
                 )
         return failed
 
+    def _open_device_data(self, device_uuid: str | None) -> dict[str, str]:
+        """Return the data that makes a tap open the device page.
+
+        ``url`` is read by the iOS app and ``clickAction`` by the Android
+        app; both take a Home Assistant frontend path.
+        """
+        path = device_page_path(self.hass, device_uuid)
+        return {"url": path, "clickAction": path} if path else {}
+
     async def _clear(self, tag: str) -> None:
         for target in self.targets:
             try:
@@ -362,6 +384,19 @@ class FireBoardNotifier:
                     )
             except Exception as err:  # pylint: disable=broad-except
                 _LOGGER.debug("Could not clear FireBoard notification: %s", err)
+
+
+def device_page_path(hass: HomeAssistant, device_uuid: str | None) -> str | None:
+    """Return the frontend path of a FireBoard device's page, if registered."""
+    if not device_uuid:
+        return None
+    try:
+        device = dr.async_get(hass).async_get_device(
+            identifiers={(DOMAIN, device_uuid)}
+        )
+    except Exception:  # pylint: disable=broad-except
+        return None
+    return f"/config/devices/device/{device.id}" if device else None
 
 
 def live_message(data: dict[str, Any]) -> str | None:
